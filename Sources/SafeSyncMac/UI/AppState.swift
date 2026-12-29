@@ -22,6 +22,8 @@ public final class AppState: ObservableObject {
 
     private var activeHydrateTask: Task<Void, Never>? = nil
     private var lastProgressUpdate: Date = .distantPast
+    private var lastQueueRefresh: Date = .distantPast
+    private var pendingQueueRefreshTask: Task<Void, Never>? = nil
 
     public init(sandboxDirectory: URL? = nil) {
         self.isTestSandbox = (sandboxDirectory != nil)
@@ -44,6 +46,14 @@ public final class AppState: ObservableObject {
         orch.onStatusChange = { [weak self] profileId, status in
             Task { @MainActor in
                 self?.statuses[profileId] = status
+                if status == .idle {
+                    self?.refreshQueueAndStubsNow()
+                }
+            }
+        }
+        orch.onQueueChange = { [weak self] in
+            Task { @MainActor in
+                self?.scheduleThrottledQueueRefresh()
             }
         }
         orch.onNotification = { [weak self] title, body in
@@ -72,6 +82,30 @@ public final class AppState: ObservableObject {
             if statuses[p.id] == nil {
                 statuses[p.id] = p.enabled ? .idle : .paused
             }
+        }
+    }
+
+    private func refreshQueueAndStubsNow() {
+        pendingQueueRefreshTask?.cancel()
+        pendingQueueRefreshTask = nil
+        lastQueueRefresh = Date()
+        queueItems = stateDB.allQueueItems()
+        stubs = stateDB.stubs()
+    }
+
+    /// Event-driven auto-refresh throttled to <= 2 Hz (0 idle polling timers).
+    private func scheduleThrottledQueueRefresh() {
+        let elapsed = Date().timeIntervalSince(lastQueueRefresh)
+        if elapsed >= 0.5 {
+            refreshQueueAndStubsNow()
+            return
+        }
+        if pendingQueueRefreshTask != nil { return }
+        let delayNs = UInt64((0.5 - elapsed) * 1_000_000_000)
+        pendingQueueRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled else { return }
+            self?.refreshQueueAndStubsNow()
         }
     }
 

@@ -17,6 +17,7 @@ public final class SyncOrchestrator {
     public var debounceInterval: TimeInterval = 20.0
     public var onNotification: ((String, String) -> Void)?
     public var onStatusChange: ((String, ProfileStatus) -> Void)?
+    public var onQueueChange: (() -> Void)?
 
     private let engineFactory: (SyncProfile) -> SyncEngineProtocol
     private let stateLock = NSLock()
@@ -325,6 +326,7 @@ public final class SyncOrchestrator {
             }
 
             try? stateDB.enqueueItem(profileId: profile.id, relPath: relPath, action: "UPLOAD")
+            onQueueChange?()
 
             // Multi-Mac Conflict Check against remote & baseline
             var backupDirForUpload: String? = nil
@@ -396,6 +398,7 @@ public final class SyncOrchestrator {
                 )
                 try stateDB.markQueueItemCompleted(profileId: profile.id, relPath: relPath)
                 report.uploadedCount += 1
+                onQueueChange?()
             } catch let err as SyncEngineError {
                 if case .authExpired = err {
                     pauseProfile(id: profile.id, status: .authExpired, reason: err.localizedDescription)
@@ -407,11 +410,13 @@ public final class SyncOrchestrator {
                 if qStatus == .quarantined {
                     report.quarantinedCount += 1
                 }
+                onQueueChange?()
             } catch {
                 let qStatus = (try? stateDB.recordQueueFailure(profileId: profile.id, relPath: relPath, error: error.localizedDescription)) ?? .pending
                 if qStatus == .quarantined {
                     report.quarantinedCount += 1
                 }
+                onQueueChange?()
             }
         }
 
@@ -438,6 +443,7 @@ public final class SyncOrchestrator {
         }
 
         setStatus(.idle, for: profile.id)
+        onQueueChange?()
         return report
     }
 
