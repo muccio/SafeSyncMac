@@ -85,6 +85,7 @@ chmod 755 "$APP_BUNDLE/Contents/MacOS/SafeSyncMac"
 cp "$RCLONE_UNIVERSAL" "$APP_BUNDLE/Contents/Resources/bin/rclone"
 chmod 755 "$APP_BUNDLE/Contents/Resources/bin/rclone"
 cp "$REPO_DIR/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+cp "$REPO_DIR/Assets/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp "$REPO_DIR/scripts/setup_engines.sh" "$APP_BUNDLE/Contents/Resources/setup_engines.sh"
 cp "$REPO_DIR/scripts/verify_safesync.sh" "$APP_BUNDLE/Contents/Resources/verify_safesync.sh"
 chmod 755 "$APP_BUNDLE/Contents/Resources/setup_engines.sh" "$APP_BUNDLE/Contents/Resources/verify_safesync.sh"
@@ -95,6 +96,7 @@ echo "==> [4/4] Assembling self-contained companion apps (SafeSyncMac-Setup.app 
 rm -rf "$SETUP_APP"
 mkdir -p "$SETUP_APP/Contents/MacOS" "$SETUP_APP/Contents/Resources/bin"
 cp "$RCLONE_UNIVERSAL" "$SETUP_APP/Contents/Resources/bin/rclone"
+cp "$REPO_DIR/Assets/AppIcon.icns" "$SETUP_APP/Contents/Resources/AppIcon.icns"
 cp "$REPO_DIR/scripts/setup_engines.sh" "$SETUP_APP/Contents/Resources/setup_engines.sh"
 chmod 755 "$SETUP_APP/Contents/Resources/bin/rclone" "$SETUP_APP/Contents/Resources/setup_engines.sh"
 
@@ -105,6 +107,8 @@ cat > "$SETUP_APP/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleExecutable</key>
     <string>SafeSyncMac-Setup</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.safesyncmac.setup</string>
     <key>CFBundleName</key>
@@ -160,6 +164,7 @@ chmod 755 "$SETUP_APP/Contents/MacOS/SafeSyncMac-Setup"
 rm -rf "$AUTOTEST_APP"
 mkdir -p "$AUTOTEST_APP/Contents/MacOS" "$AUTOTEST_APP/Contents/Resources/bin"
 cp "$RCLONE_UNIVERSAL" "$AUTOTEST_APP/Contents/Resources/bin/rclone"
+cp "$REPO_DIR/Assets/AppIcon.icns" "$AUTOTEST_APP/Contents/Resources/AppIcon.icns"
 cp "$REPO_DIR/scripts/verify_safesync.sh" "$AUTOTEST_APP/Contents/Resources/verify_safesync.sh"
 chmod 755 "$AUTOTEST_APP/Contents/Resources/bin/rclone" "$AUTOTEST_APP/Contents/Resources/verify_safesync.sh"
 
@@ -170,6 +175,8 @@ cat > "$AUTOTEST_APP/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleExecutable</key>
     <string>SafeSyncMac-AutoTest</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.safesyncmac.autotest</string>
     <key>CFBundleName</key>
