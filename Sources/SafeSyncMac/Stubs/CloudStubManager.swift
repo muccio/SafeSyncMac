@@ -206,7 +206,7 @@ public final class CloudStubManager {
             try FileSafety.atomicWrite(data, to: stubTargetURL, permissions: 0o444)
             stubWritten = true
 
-            applyFinderTagAndIcon(to: stubTargetURL, originalURL: localURL)
+            await applyFinderTagAndIcon(to: stubTargetURL, originalURL: localURL)
 
             // Step 6: Remove original (Trash by default; unlink ONLY if directUnlinkOnDehydrate == true)
             if profile.directUnlinkOnDehydrate {
@@ -295,6 +295,9 @@ public final class CloudStubManager {
         chmod(stubURL.path, 0o644)
         try? FileManager.default.removeItem(at: stubURL)
 
+        // If parent folder no longer contains any .cloudstub files, clear its Solo Cloud folder badge
+        await refreshFolderBadge(at: destinationURL.deletingLastPathComponent())
+
         let updatedRecord = StubRecord(
             profileId: profile.id,
             relPath: payload.remotePath,
@@ -322,24 +325,103 @@ public final class CloudStubManager {
         return destinationURL
     }
 
-    /// Applies `"Solo Cloud"` Finder tag and composite ☁️ icon overlay to `.cloudstub`.
-    private func applyFinderTagAndIcon(to stubURL: URL, originalURL: URL) {
-        // Apply Finder tag "Solo Cloud"
+    /// Applies `"Solo Cloud"` Finder tag and a crisp Retina 256x256 vector cloud-badge icon on MainActor.
+    @MainActor
+    public func applyFinderTagAndIcon(to stubURL: URL, originalURL: URL) {
         let nsURL = stubURL as NSURL
         try? nsURL.setResourceValue([CloudStubManager.finderTagName], forKey: .tagNamesKey)
 
-        // Composite ☁️ badge on file icon (best-effort; safe when running headless in XCTest)
         guard NSApp != nil else { return }
         let baseIcon = NSWorkspace.shared.icon(forFile: originalURL.path)
-        let size = NSSize(width: 128, height: 128)
-        let composite = NSImage(size: size)
-        composite.lockFocus()
-        baseIcon.draw(in: NSRect(origin: .zero, size: size))
-        let badgeAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 44)
-        ]
-        NSString(string: "☁️").draw(at: NSPoint(x: 68, y: 6), withAttributes: badgeAttrs)
-        composite.unlockFocus()
-        NSWorkspace.shared.setIcon(composite, forFile: stubURL.path, options: [])
+        let badged = renderCloudBadgedIcon(baseIcon: baseIcon, isFolder: false)
+        NSWorkspace.shared.setIcon(badged, forFile: stubURL.path, options: [])
+    }
+
+    /// Marks a folder in Finder with a crisp Retina cloud-badge folder icon + `"Solo Cloud"` tag.
+    @MainActor
+    public func applyCloudFolderBadge(to folderURL: URL) {
+        let nsURL = folderURL as NSURL
+        var tags = (try? nsURL.resourceValues(forKeys: [.tagNamesKey])[.tagNamesKey] as? [String]) ?? []
+        if !tags.contains(CloudStubManager.finderTagName) {
+            tags.append(CloudStubManager.finderTagName)
+            try? nsURL.setResourceValue(tags, forKey: .tagNamesKey)
+        }
+        guard NSApp != nil else { return }
+        // Clear any existing custom icon first so we always composite over the clean native macOS folder icon
+        NSWorkspace.shared.setIcon(nil, forFile: folderURL.path, options: [])
+        let baseFolderIcon = NSWorkspace.shared.icon(forFile: folderURL.path)
+        let badged = renderCloudBadgedIcon(baseIcon: baseFolderIcon, isFolder: true)
+        NSWorkspace.shared.setIcon(badged, forFile: folderURL.path, options: [])
+    }
+
+    /// Clears the custom cloud-badge icon & `"Solo Cloud"` tag from a folder if it has no remaining `.cloudstub` files.
+    @MainActor
+    public func refreshFolderBadge(at folderURL: URL, forceClear: Bool = false) {
+        var hasStubs = false
+        if !forceClear, let contents = try? FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: nil) {
+            hasStubs = contents.contains { $0.pathExtension == CloudStubManager.stubExtension }
+        }
+        if forceClear || !hasStubs {
+            let nsURL = folderURL as NSURL
+            if var tags = (try? nsURL.resourceValues(forKeys: [.tagNamesKey])[.tagNamesKey] as? [String]) {
+                tags.removeAll { $0 == CloudStubManager.finderTagName }
+                try? nsURL.setResourceValue(tags, forKey: .tagNamesKey)
+            }
+            if NSApp != nil {
+                NSWorkspace.shared.setIcon(nil, forFile: folderURL.path, options: [])
+            }
+        }
+    }
+
+    @MainActor
+    private func renderCloudBadgedIcon(baseIcon: NSImage, isFolder: Bool) -> NSImage {
+        let canvas = NSSize(width: 256, height: 256)
+        let img = NSImage(size: canvas)
+        img.lockFocus()
+        defer { img.unlockFocus() }
+
+        // Draw base file/folder icon (slightly translucent for .cloudstub files to signal cloud-only)
+        baseIcon.draw(
+            in: NSRect(origin: .zero, size: canvas),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: isFolder ? 0.95 : 0.72
+        )
+
+        // Draw high-contrast blue/cyan circular badge with white SF Symbol cloud
+        let badgeSize: CGFloat = isFolder ? 104 : 112
+        let badgeRect = isFolder
+            ? NSRect(x: (canvas.width - badgeSize) / 2.0, y: 54, width: badgeSize, height: badgeSize)
+            : NSRect(x: canvas.width - badgeSize - 10, y: 10, width: badgeSize, height: badgeSize)
+
+        let circle = NSBezierPath(ovalIn: badgeRect)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+        shadow.shadowOffset = NSSize(width: 0, height: -4)
+        shadow.shadowBlurRadius = 10
+        NSGraphicsContext.saveGraphicsState()
+        shadow.set()
+        NSColor(calibratedRed: 0.05, green: 0.52, blue: 0.96, alpha: 1.0).setFill()
+        circle.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.white.setStroke()
+        circle.lineWidth = 6.0
+        circle.stroke()
+
+        let cfg = NSImage.SymbolConfiguration(pointSize: badgeSize * 0.48, weight: .bold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        if let cloudSym = NSImage(systemSymbolName: "icloud.fill", accessibilityDescription: "Solo Cloud")?.withSymbolConfiguration(cfg) {
+            let symSize = cloudSym.size
+            let symRect = NSRect(
+                x: badgeRect.midX - symSize.width / 2.0,
+                y: badgeRect.midY - symSize.height / 2.0,
+                width: symSize.width,
+                height: symSize.height
+            )
+            cloudSym.draw(in: symRect)
+        }
+
+        return img
     }
 }

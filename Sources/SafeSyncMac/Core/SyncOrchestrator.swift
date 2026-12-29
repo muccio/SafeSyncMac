@@ -112,6 +112,7 @@ public final class SyncOrchestrator {
         let components = normalized.split(separator: "/").map(String.init)
         for comp in components {
             if hardIgnoredNames.contains(comp) { return true }
+            if comp == "Icon\r" { return true }
             if comp.hasSuffix(".\(CloudStubManager.stubExtension)") { return true }
             if comp.hasPrefix("~$") { return true }
             if comp.hasSuffix(".tmp") { return true }
@@ -187,7 +188,8 @@ public final class SyncOrchestrator {
             "*.cloudstub",
             FileSafety.sentinelFileName,
             "\(FileSafety.stagingDirName)/**",
-            ".safesync_quarantine_stubs/**"
+            ".safesync_quarantine_stubs/**",
+            "Icon\r"
         ]
         lines.append(contentsOf: profile.excludes)
         let dehydrated = stateDB.dehydratedPaths(for: profile.id)

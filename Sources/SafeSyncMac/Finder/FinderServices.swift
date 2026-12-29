@@ -118,15 +118,22 @@ public final class FinderServicesHandler: NSObject {
         let eng = orchestrator.engine(for: profile)
         let filesToDehydrate = collectRegularFiles(in: url, profileRoot: rootURL, excludes: profile.excludes)
         var count = 0
+        var touchedFolders = Set<URL>([url.standardizedFileURL])
         for rel in filesToDehydrate {
-            _ = try await orchestrator.stubManager.dehydrate(
+            let stubURL = try await orchestrator.stubManager.dehydrate(
                 profile: profile,
                 relPath: rel,
                 engine: eng,
                 stateDB: orchestrator.stateDB,
                 locksDirectory: orchestrator.configStore.locksDirectory
             )
+            touchedFolders.insert(stubURL.deletingLastPathComponent().standardizedFileURL)
             count += 1
+        }
+        if count > 0 {
+            for folder in touchedFolders {
+                await orchestrator.stubManager.applyCloudFolderBadge(to: folder)
+            }
         }
         return count
     }
@@ -156,9 +163,14 @@ public final class FinderServicesHandler: NSObject {
         }
         let stubs = collectStubFiles(in: url)
         var count = 0
+        var touchedFolders = Set<URL>([url.standardizedFileURL])
         for stubURL in stubs {
+            touchedFolders.insert(stubURL.deletingLastPathComponent().standardizedFileURL)
             _ = try await hydrate(stubURL: stubURL)
             count += 1
+        }
+        for folder in touchedFolders {
+            await orchestrator.stubManager.refreshFolderBadge(at: folder)
         }
         return count
     }
