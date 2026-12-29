@@ -40,6 +40,9 @@ public final class FinderServicesHandler: NSObject {
 
         for prof in profiles {
             let root = ConfigStore.standardizePath(prof.localPath)
+            if target == root {
+                return (prof, "", nil)
+            }
             if target.hasPrefix(root + "/") {
                 let rel = String(target.dropFirst(root.count + 1))
                 return (prof, rel, nil)
@@ -97,6 +100,37 @@ public final class FinderServicesHandler: NSObject {
         )
     }
 
+    /// Supports dehydrating either a single file or every eligible file inside a folder recursively.
+    public func dehydrateItemOrFolder(at url: URL) async throws -> Int {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            throw CloudStubError.localFileMissing(url.path)
+        }
+        if !isDir.boolValue {
+            _ = try await dehydrate(fileURL: url)
+            return 1
+        }
+        let (profile, _, _) = try resolveProfileAndRelPath(for: url)
+        guard profile.supportsCloudStubs, profile.mode != .bidirectionalActive else {
+            throw CloudStubError.blockedInBidirectionalMode
+        }
+        let rootURL = URL(fileURLWithPath: profile.localPath, isDirectory: true)
+        let eng = orchestrator.engine(for: profile)
+        let filesToDehydrate = collectRegularFiles(in: url, profileRoot: rootURL, excludes: profile.excludes)
+        var count = 0
+        for rel in filesToDehydrate {
+            _ = try await orchestrator.stubManager.dehydrate(
+                profile: profile,
+                relPath: rel,
+                engine: eng,
+                stateDB: orchestrator.stateDB,
+                locksDirectory: orchestrator.configStore.locksDirectory
+            )
+            count += 1
+        }
+        return count
+    }
+
     public func hydrate(stubURL: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
         let (profile, _, _) = try resolveProfileAndRelPath(for: stubURL)
         let eng = orchestrator.engine(for: profile)
@@ -108,6 +142,60 @@ public final class FinderServicesHandler: NSObject {
             locksDirectory: orchestrator.configStore.locksDirectory,
             progress: progress
         )
+    }
+
+    /// Supports hydrating either a single `.cloudstub` or all `.cloudstub` files inside a folder recursively.
+    public func hydrateItemOrFolder(at url: URL) async throws -> Int {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            throw CloudStubError.localFileMissing(url.path)
+        }
+        if !isDir.boolValue {
+            _ = try await hydrate(stubURL: url)
+            return 1
+        }
+        let stubs = collectStubFiles(in: url)
+        var count = 0
+        for stubURL in stubs {
+            _ = try await hydrate(stubURL: stubURL)
+            count += 1
+        }
+        return count
+    }
+
+    private func collectRegularFiles(in folderURL: URL, profileRoot: URL, excludes: [String]) -> [String] {
+        let rootPath = profileRoot.standardizedFileURL.path
+        var results: [String] = []
+        guard let enumerator = FileManager.default.enumerator(
+            at: folderURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: []
+        ) else { return results }
+        for case let itemURL as URL in enumerator {
+            let full = itemURL.standardizedFileURL.path
+            guard full.hasPrefix(rootPath + "/") else { continue }
+            let rel = String(full.dropFirst(rootPath.count + 1))
+            if SyncOrchestrator.shouldIgnorePath(rel, extraExcludes: excludes) { continue }
+            if (try? itemURL.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                results.append(rel)
+            }
+        }
+        return results.sorted()
+    }
+
+    private func collectStubFiles(in folderURL: URL) -> [URL] {
+        var results: [URL] = []
+        guard let enumerator = FileManager.default.enumerator(
+            at: folderURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: []
+        ) else { return results }
+        for case let itemURL as URL in enumerator {
+            if itemURL.pathExtension == CloudStubManager.stubExtension {
+                results.append(itemURL)
+            }
+        }
+        return results.sorted { $0.path < $1.path }
     }
 
     // MARK: - macOS NSServices entry points
@@ -160,8 +248,7 @@ public final class FinderServicesHandler: NSObject {
             var lastErr: String? = nil
             for u in urls {
                 do {
-                    _ = try await self.dehydrate(fileURL: u)
-                    succeeded += 1
+                    succeeded += try await self.dehydrateItemOrFolder(at: u)
                 } catch {
                     lastErr = error.localizedDescription
                 }
@@ -178,6 +265,12 @@ public final class FinderServicesHandler: NSObject {
                     message: "\(succeeded) file convertito/i in .cloudstub (Solo Cloud).",
                     isError: false
                 )
+            } else {
+                await self.showUserAlert(
+                    title: "Nessun file da convertire",
+                    message: "La cartella selezionata non contiene file locali da convertire in Solo Cloud.",
+                    isError: false
+                )
             }
         }
     }
@@ -185,16 +278,23 @@ public final class FinderServicesHandler: NSObject {
     @objc public func hydrateNow(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = extractURLs(from: pboard)
         Task {
+            var succeeded = 0
             var lastErr: String? = nil
             for u in urls {
                 do {
-                    _ = try await self.hydrate(stubURL: u)
+                    succeeded += try await self.hydrateItemOrFolder(at: u)
                 } catch {
                     lastErr = error.localizedDescription
                 }
             }
             if let err = lastErr {
                 await self.showUserAlert(title: "Scarica ora fallito", message: err, isError: true)
+            } else if succeeded > 0 {
+                await self.showUserAlert(
+                    title: "Scaricamento completato",
+                    message: "\(succeeded) file ripristinato/i in locale.",
+                    isError: false
+                )
             }
         }
     }
