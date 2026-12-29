@@ -100,12 +100,19 @@ public final class HostAppImporter {
         let megaRunning = running.contains { app in
             let bid = (app.bundleIdentifier ?? "").lowercased()
             let name = (app.localizedName ?? "").lowercased()
-            return bid.contains("mega.mac") || bid.contains("megasync") || name == "megasync"
+            // Ignore Finder/Shell/QuickLook extensions (.appex) that macOS keeps alive even after MEGAsync is quit
+            if bid.contains("finder") || bid.contains("shellext") || bid.contains("extension") || bid.contains("quicklook") {
+                return false
+            }
+            return bid == "mega.mac" || bid == "nz.mega.megasync" || name == "megasync"
         }
         let gdriveRunning = running.contains { app in
             let bid = (app.bundleIdentifier ?? "").lowercased()
             let name = (app.localizedName ?? "").lowercased()
-            return bid.contains("google.drivefs") || name == "google drive" || name == "google drivefs"
+            if bid.contains("finder") || bid.contains("fpext") || bid.contains("extension") || bid.contains("quicklook") {
+                return false
+            }
+            return bid == "com.google.drivefs" || name == "google drive" || name == "google drivefs"
         }
 
         let targetPath = ConfigStore.standardizePath(profile.localPath)

@@ -128,17 +128,22 @@ public struct SettingsView: View {
                         TextField("Nome remote (es. gdrive_work)", text: $newProfileRemote)
                     }
                     HStack {
-                        TextField("Percorso locale", text: $newProfileLocalPath)
-                        TextField("Percorso remoto", text: $newProfileRemotePath)
+                        TextField("Percorso locale (es. /Users/.../Cartella)", text: $newProfileLocalPath)
+                        TextField("Percorso remoto (es. /imac/DocumentsExt, NO URL https://)", text: $newProfileRemotePath)
                         Button("Aggiungi") {
                             guard !newProfileName.isEmpty else { return }
+                            let trimmedRemote = newProfileRemotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmedRemote.hasPrefix("http://") || trimmedRemote.hasPrefix("https://") {
+                                appState.lastBannerMessage = "Il percorso remoto deve essere un percorso cartella (es. /imac/DocumentsExt), non un link https://..."
+                                return
+                            }
                             let p = SyncProfile(
                                 name: newProfileName,
                                 engine: newProfileEngine,
                                 accountEmail: newProfileEmail,
                                 remoteName: newProfileRemote.isEmpty ? (newProfileEngine == .mega ? "mega" : "gdrive") : newProfileRemote,
                                 localPath: newProfileLocalPath,
-                                remotePath: newProfileRemotePath,
+                                remotePath: trimmedRemote,
                                 mode: newProfileMode,
                                 enabled: false,
                                 dryRun: true
