@@ -26,7 +26,7 @@ public final class SyncOrchestrator {
     public let hostImporter: HostAppImporter
     public let machineId: String
 
-    public var debounceInterval: TimeInterval = 20.0
+    public var debounceInterval: TimeInterval = 4.0
     public var onNotification: ((String, String) -> Void)?
     public var onStatusChange: ((String, ProfileStatus) -> Void)?
     public var onQueueChange: (() -> Void)?
@@ -37,6 +37,7 @@ public final class SyncOrchestrator {
     private var profileStatuses: [String: ProfileStatus] = [:]
     private var activeStreams: [String: FSEventStreamRef] = [:]
     private var debounceTimers: [String: DispatchWorkItem] = [:]
+    private var pendingChangedPaths: [String: Set<String>] = [:]
     private let fsEventQueue = DispatchQueue(label: "com.safesyncmac.fsevents", qos: .utility)
 
     public static let hardIgnoredNames: Set<String> = [
@@ -147,8 +148,21 @@ public final class SyncOrchestrator {
         profile.enabled = true
         try configStore.upsertProfile(profile)
         setStatus(.idle, for: profile.id)
-        startWatcher(for: profile)
+        if profile.autoWatch {
+            startWatcher(for: profile)
+        }
         stateDB.appendAuditLog(profileId: profile.id, level: "INFO", action: "ENABLE", message: "Enabled profile \(profile.name)")
+    }
+
+    public func setAutoWatch(profileId: String, enabled: Bool) {
+        guard var profile = configStore.profile(id: profileId) else { return }
+        profile.autoWatch = enabled
+        try? configStore.upsertProfile(profile)
+        if enabled && profile.enabled {
+            startWatcher(for: profile)
+        } else {
+            stopWatcher(for: profileId)
+        }
     }
 
     public func pauseProfile(id: String, status: ProfileStatus = .paused, reason: String) {
@@ -260,7 +274,7 @@ public final class SyncOrchestrator {
 
     // MARK: - Sync Cycle Execution (Fail-Closed)
 
-    public func runSyncCycle(for profileId: String) async throws -> SyncCycleReport {
+    public func runSyncCycle(for profileId: String, onlyRelPaths: Set<String>? = nil) async throws -> SyncCycleReport {
         guard let profile = configStore.profile(id: profileId) else {
             return SyncCycleReport(abortedReason: "Profile not found")
         }
@@ -291,15 +305,34 @@ public final class SyncOrchestrator {
         let rootURL = URL(fileURLWithPath: profile.localPath, isDirectory: true)
         let dehydratedSet = Set(stateDB.dehydratedPaths(for: profile.id))
 
-        // 4. Enumerate local files
-        let (localFiles, skippedIgnored) = enumerateLocalFiles(rootURL: rootURL, excludes: profile.excludes)
-        report.skippedIgnoredCount += skippedIgnored
+        // 4. Enumerate local files (or inspect only changed paths for fast incremental watcher sync)
+        var localFiles: [String: URL] = [:]
+        if let subset = onlyRelPaths, !subset.isEmpty {
+            for rel in subset {
+                if SyncOrchestrator.shouldIgnorePath(rel, extraExcludes: profile.excludes) {
+                    report.skippedIgnoredCount += 1
+                    continue
+                }
+                let url = rootURL.appendingPathComponent(rel)
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue {
+                    localFiles[rel] = url
+                }
+            }
+        } else {
+            let (scanned, skippedIgnored) = enumerateLocalFiles(rootURL: rootURL, excludes: profile.excludes)
+            localFiles = scanned
+            report.skippedIgnoredCount += skippedIgnored
+        }
 
         // 5. Compute deletions & enforce --max-delete (NEVER delete dehydrated stubs' remote files!)
         let baselines = stateDB.allBaselines(for: profile.id)
         var pendingDeletes: [String] = []
         if profile.mode == .localToRemoteDev || profile.mode == .bidirectionalActive {
             for base in baselines {
+                if let subset = onlyRelPaths, !subset.contains(base.relPath) {
+                    continue
+                }
                 if localFiles[base.relPath] == nil && !dehydratedSet.contains(base.relPath) {
                     pendingDeletes.append(base.relPath)
                 }
@@ -314,13 +347,32 @@ public final class SyncOrchestrator {
             return report
         }
 
-        // 6. Upload new/modified files with baseline conflict detection + Heavy Lane APFS clonefile() staging
+        // 6. Upload new/modified files with fast-path baseline check + Heavy Lane APFS clonefile() staging
         defer { onSyncProgress?(profile.id, nil) }
         let quarantinedSet = Set(stateDB.quarantinedItems(for: profile.id).map { $0.relPath })
-        let sortedLocal = localFiles.sorted(by: { $0.key < $1.key })
-        let totalCandidates = max(1, sortedLocal.count + pendingDeletes.count)
+        let baselineMap = Dictionary(uniqueKeysWithValues: baselines.map { ($0.relPath, $0) })
+
+        // Pre-filter changed files using fast (size + mtime) check BEFORE hashing or emitting progress
+        var changedFiles: [(relPath: String, url: URL, size: Int64, mtime: TimeInterval, baseline: SyncBaselineRecord?)] = []
+        for (relPath, localURL) in localFiles.sorted(by: { $0.key < $1.key }) {
+            if quarantinedSet.contains(relPath) { continue }
+            guard let (size, mtime) = try? FileSafety.fileSizeAndMtime(of: localURL) else { continue }
+            let baseline = baselineMap[relPath]
+            if let b = baseline, b.lastSyncedSize == size && abs(b.lastSyncedMtime - mtime) < 1.0 {
+                continue
+            }
+            changedFiles.append((relPath, localURL, size, mtime, baseline))
+        }
+
+        let totalCandidates = max(1, changedFiles.count + pendingDeletes.count)
         var processedCount = 0
-        for (relPath, localURL) in sortedLocal {
+        for item in changedFiles {
+            let relPath = item.relPath
+            let localURL = item.url
+            let size = item.size
+            let mtime = item.mtime
+            let baseline = item.baseline
+
             processedCount += 1
             onSyncProgress?(profile.id, SyncProgressInfo(
                 profileId: profile.id,
@@ -328,21 +380,15 @@ public final class SyncOrchestrator {
                 total: totalCandidates,
                 currentFile: (relPath as NSString).lastPathComponent
             ))
-            if quarantinedSet.contains(relPath) { continue }
             if FileSafety.isFileOpenForWriting(at: localURL) { continue }
 
-            guard let (size, mtime) = try? FileSafety.fileSizeAndMtime(of: localURL) else { continue }
-            let baseline = stateDB.baseline(profileId: profile.id, relPath: relPath)
             let localHash = (try? FileSafety.md5Hex(of: localURL))
-
-            let unchangedLocally: Bool = {
-                guard let b = baseline else { return false }
-                if let bh = b.lastSyncedHash, let lh = localHash {
-                    return bh == lh && b.lastSyncedSize == size
-                }
-                return b.lastSyncedSize == size && abs(b.lastSyncedMtime - mtime) < 0.5
-            }()
-            if unchangedLocally { continue }
+            if let b = baseline, let bh = b.lastSyncedHash, let lh = localHash,
+               bh == lh && b.lastSyncedSize == size {
+                // Content unchanged even though mtime shifted; refresh baseline mtime and skip upload
+                try? stateDB.upsertBaseline(profileId: profile.id, relPath: relPath, hash: lh, mtime: mtime, size: size)
+                continue
+            }
 
             if profile.dryRun {
                 report.uploadedCount += 1
@@ -417,8 +463,8 @@ public final class SyncOrchestrator {
                     profileId: profile.id,
                     relPath: relPath,
                     hash: uploadedMeta.md5 ?? localHash,
-                    mtime: uploadedMeta.mtime,
-                    size: uploadedMeta.sizeBytes
+                    mtime: mtime,
+                    size: size
                 )
                 try stateDB.markQueueItemCompleted(profileId: profile.id, relPath: relPath)
                 report.uploadedCount += 1
@@ -545,13 +591,13 @@ public final class SyncOrchestrator {
     // MARK: - Low-CPU FSEvents Watcher (Lazy: ONLY for enabled profiles)
 
     public func startWatchersForEnabledProfiles() {
-        for profile in configStore.listProfiles() where profile.enabled {
+        for profile in configStore.listProfiles() where profile.enabled && profile.autoWatch {
             startWatcher(for: profile)
         }
     }
 
     public func startWatcher(for profile: SyncProfile) {
-        guard profile.enabled, !profile.localPath.isEmpty else { return }
+        guard profile.enabled, profile.autoWatch, !profile.localPath.isEmpty else { return }
         stopWatcher(for: profile.id)
 
         let contextBox = WatcherContext(orchestrator: self, profile: profile)
@@ -578,18 +624,17 @@ public final class SyncOrchestrator {
                 let box = Unmanaged<WatcherContext>.fromOpaque(info).takeUnretainedValue()
                 let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
                 let root = box.standardizedRoot
-                var relevantChange = false
+                var changedRelPaths: [String] = []
                 for i in 0..<min(numEvents, paths.count) {
                     let full = paths[i]
                     let rel = full.hasPrefix(root + "/") ? String(full.dropFirst(root.count + 1)) : (full as NSString).lastPathComponent
                     // Drop ignored paths INSIDE callback before allocating items or touching SQLite
                     if !SyncOrchestrator.shouldIgnorePath(rel, extraExcludes: box.excludes) {
-                        relevantChange = true
-                        break
+                        changedRelPaths.append(rel)
                     }
                 }
-                if relevantChange {
-                    box.orchestrator?.scheduleDebouncedSync(profileId: box.profileId)
+                if !changedRelPaths.isEmpty {
+                    box.orchestrator?.scheduleDebouncedSync(profileId: box.profileId, changedRelPaths: changedRelPaths)
                 }
             },
             &ctx,
@@ -633,13 +678,22 @@ public final class SyncOrchestrator {
         }
     }
 
-    private func scheduleDebouncedSync(profileId: String) {
+    private func scheduleDebouncedSync(profileId: String, changedRelPaths: [String]) {
         stateLock.lock()
+        var set = pendingChangedPaths[profileId] ?? Set<String>()
+        for rel in changedRelPaths {
+            set.insert(rel)
+        }
+        pendingChangedPaths[profileId] = set
         debounceTimers[profileId]?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
+            self.stateLock.lock()
+            let batch = self.pendingChangedPaths.removeValue(forKey: profileId)
+            self.stateLock.unlock()
             Task.detached(priority: .utility) {
-                _ = try? await self.runSyncCycle(for: profileId)
+                // Only sync the specific files that changed instead of rescanning the entire folder
+                _ = try? await self.runSyncCycle(for: profileId, onlyRelPaths: batch)
             }
         }
         debounceTimers[profileId] = work

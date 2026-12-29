@@ -92,6 +92,29 @@ public struct SettingsView: View {
                             }
                         }
                         Spacer()
+                        Picker("", selection: Binding(
+                            get: { profile.mode },
+                            set: { newMode in
+                                var copy = profile
+                                copy.mode = newMode
+                                appState.updateProfile(copy)
+                            }
+                        )) {
+                            ForEach(SyncMode.allCases) { m in
+                                Text(m.italianLabel).tag(m)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 175)
+
+                        Toggle("Watcher", isOn: Binding(
+                            get: { profile.autoWatch },
+                            set: { val in
+                                appState.toggleProfileWatcher(profile, autoWatch: val)
+                            }
+                        ))
+                        .toggleStyle(.checkbox)
+
                         Toggle("Dry-Run", isOn: Binding(
                             get: { profile.dryRun },
                             set: { val in

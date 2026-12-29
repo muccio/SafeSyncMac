@@ -116,20 +116,39 @@ public final class FinderServicesHandler: NSObject {
         (pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
 
+    @MainActor
+    private func showUserAlert(title: String, message: String, isError: Bool) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = isError ? .warning : .informational
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     @objc public func copyCloudLink(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         guard let url = extractURLs(from: pboard).first else { return }
         Task {
-            _ = try? await self.copyCloudLink(for: url)
+            do {
+                let link = try await self.copyCloudLink(for: url)
+                await self.showUserAlert(title: "Link Cloud copiato", message: link.absoluteString, isError: false)
+            } catch {
+                await self.showUserAlert(title: "Copia link Cloud fallita", message: error.localizedDescription, isError: true)
+            }
         }
     }
 
     @objc public func openOnWeb(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         guard let url = extractURLs(from: pboard).first else { return }
         Task {
-            if let web = try? await self.webURL(for: url) {
+            do {
+                let web = try await self.webURL(for: url)
                 await MainActor.run {
                     _ = NSWorkspace.shared.open(web)
                 }
+            } catch {
+                await self.showUserAlert(title: "Apri sul Web fallito", message: error.localizedDescription, isError: true)
             }
         }
     }
@@ -137,8 +156,28 @@ public final class FinderServicesHandler: NSObject {
     @objc public func dehydrateToCloudOnly(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = extractURLs(from: pboard)
         Task {
+            var succeeded = 0
+            var lastErr: String? = nil
             for u in urls {
-                _ = try? await self.dehydrate(fileURL: u)
+                do {
+                    _ = try await self.dehydrate(fileURL: u)
+                    succeeded += 1
+                } catch {
+                    lastErr = error.localizedDescription
+                }
+            }
+            if let err = lastErr {
+                await self.showUserAlert(
+                    title: "Libera spazio locale (Solo Cloud)",
+                    message: "\(err)\n\nSuggerimento: su MEGA i file .cloudstub sono consentiti solo nei profili in modalità 'Archivio Offload (Solo Cloud)' (puoi cambiarla in Impostazioni → Profili).",
+                    isError: true
+                )
+            } else if succeeded > 0 {
+                await self.showUserAlert(
+                    title: "Spazio locale liberato",
+                    message: "\(succeeded) file convertito/i in .cloudstub (Solo Cloud).",
+                    isError: false
+                )
             }
         }
     }
@@ -146,8 +185,16 @@ public final class FinderServicesHandler: NSObject {
     @objc public func hydrateNow(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = extractURLs(from: pboard)
         Task {
+            var lastErr: String? = nil
             for u in urls {
-                _ = try? await self.hydrate(stubURL: u)
+                do {
+                    _ = try await self.hydrate(stubURL: u)
+                } catch {
+                    lastErr = error.localizedDescription
+                }
+            }
+            if let err = lastErr {
+                await self.showUserAlert(title: "Scarica ora fallito", message: err, isError: true)
             }
         }
     }

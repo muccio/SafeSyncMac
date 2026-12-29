@@ -67,6 +67,7 @@ public struct SyncProfile: Codable, Identifiable, Equatable, Sendable {
     public var directUnlinkOnDehydrate: Bool
     public var enabled: Bool
     public var dryRun: Bool
+    public var autoWatch: Bool
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -83,6 +84,7 @@ public struct SyncProfile: Codable, Identifiable, Equatable, Sendable {
         case directUnlinkOnDehydrate = "direct_unlink_on_dehydrate"
         case enabled
         case dryRun = "dry_run"
+        case autoWatch = "auto_watch"
     }
 
     public init(
@@ -99,7 +101,8 @@ public struct SyncProfile: Codable, Identifiable, Equatable, Sendable {
         heavyThresholdMB: Int = 50,
         directUnlinkOnDehydrate: Bool = false,
         enabled: Bool = false,
-        dryRun: Bool = true
+        dryRun: Bool = true,
+        autoWatch: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -115,6 +118,26 @@ public struct SyncProfile: Codable, Identifiable, Equatable, Sendable {
         self.directUnlinkOnDehydrate = directUnlinkOnDehydrate
         self.enabled = enabled
         self.dryRun = dryRun
+        self.autoWatch = autoWatch
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        engine = try c.decode(SyncEngineType.self, forKey: .engine)
+        accountEmail = try c.decode(String.self, forKey: .accountEmail)
+        remoteName = try c.decode(String.self, forKey: .remoteName)
+        localPath = try c.decode(String.self, forKey: .localPath)
+        remotePath = try c.decode(String.self, forKey: .remotePath)
+        mode = try c.decode(SyncMode.self, forKey: .mode)
+        excludes = try c.decodeIfPresent([String].self, forKey: .excludes) ?? SyncProfile.defaultExcludes
+        maxDelete = try c.decodeIfPresent(Int.self, forKey: .maxDelete) ?? 10
+        heavyThresholdMB = try c.decodeIfPresent(Int.self, forKey: .heavyThresholdMB) ?? 50
+        directUnlinkOnDehydrate = try c.decodeIfPresent(Bool.self, forKey: .directUnlinkOnDehydrate) ?? false
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        dryRun = try c.decodeIfPresent(Bool.self, forKey: .dryRun) ?? true
+        autoWatch = try c.decodeIfPresent(Bool.self, forKey: .autoWatch) ?? true
     }
 
     public static let defaultExcludes: [String] = [

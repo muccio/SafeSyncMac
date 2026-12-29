@@ -63,11 +63,19 @@ public struct MenuBarView: View {
                                             .cornerRadius(3)
                                     }
                                 }
-                                Text((appState.statuses[profile.id] ?? .paused).italianLabel)
+                                Text("\((appState.statuses[profile.id] ?? .paused).italianLabel) • Watcher \(profile.autoWatch ? "ON" : "OFF")")
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
                             }
                             Spacer()
+                            Button {
+                                appState.toggleProfileWatcher(profile, autoWatch: !profile.autoWatch)
+                            } label: {
+                                Image(systemName: profile.autoWatch ? "eye.fill" : "eye.slash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help(profile.autoWatch ? "Disattiva Watcher automatico" : "Attiva Watcher automatico")
+
                             Button(profile.enabled ? "Pausa" : "Attiva") {
                                 appState.toggleProfileEnabled(profile, enable: !profile.enabled)
                             }

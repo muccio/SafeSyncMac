@@ -139,6 +139,11 @@ public final class AppState: ObservableObject {
         refreshFromDisk()
     }
 
+    public func toggleProfileWatcher(_ profile: SyncProfile, autoWatch: Bool) {
+        orchestrator.setAutoWatch(profileId: profile.id, enabled: autoWatch)
+        refreshFromDisk()
+    }
+
     public func updateProfile(_ profile: SyncProfile) {
         do {
             try configStore.upsertProfile(profile)
