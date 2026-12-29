@@ -127,9 +127,26 @@ public enum SubprocessRunner {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: executablePath)
                 proc.arguments = arguments
-                if let env = environment {
-                    proc.environment = env
+                var mergedEnv = environment ?? ProcessInfo.processInfo.environment
+                let exeDir = URL(fileURLWithPath: executablePath).deletingLastPathComponent().path
+                let extraPaths = [
+                    exeDir,
+                    "/Applications/MEGAcmd.app/Contents/MacOS",
+                    "/opt/homebrew/bin",
+                    "/usr/local/bin",
+                    "/usr/bin",
+                    "/bin"
+                ]
+                let existingPath = mergedEnv["PATH"] ?? ""
+                let existingParts = existingPath.split(separator: ":").map(String.init)
+                var finalParts: [String] = []
+                for p in extraPaths + existingParts {
+                    if !p.isEmpty && !finalParts.contains(p) {
+                        finalParts.append(p)
+                    }
                 }
+                mergedEnv["PATH"] = finalParts.joined(separator: ":")
+                proc.environment = mergedEnv
                 proc.qualityOfService = qos
 
                 let stdoutPipe = Pipe()
