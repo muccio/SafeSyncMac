@@ -80,6 +80,11 @@
             <string>copyCloudLink</string>
             <key>NSPortName</key>
             <string>SafeSyncMac</string>
+            <key>NSSendTypes</key>
+            <array>
+                <string>NSFilenamesPboardType</string>
+                <string>public.file-url</string>
+            </array>
             <key>NSSendFileTypes</key>
             <array>
                 <string>public.item</string>
@@ -95,6 +100,11 @@
             <string>openOnWeb</string>
             <key>NSPortName</key>
             <string>SafeSyncMac</string>
+            <key>NSSendTypes</key>
+            <array>
+                <string>NSFilenamesPboardType</string>
+                <string>public.file-url</string>
+            </array>
             <key>NSSendFileTypes</key>
             <array>
                 <string>public.item</string>
@@ -110,6 +120,11 @@
             <string>dehydrateToCloudOnly</string>
             <key>NSPortName</key>
             <string>SafeSyncMac</string>
+            <key>NSSendTypes</key>
+            <array>
+                <string>NSFilenamesPboardType</string>
+                <string>public.file-url</string>
+            </array>
             <key>NSSendFileTypes</key>
             <array>
                 <string>public.item</string>
@@ -125,6 +140,11 @@
             <string>hydrateNow</string>
             <key>NSPortName</key>
             <string>SafeSyncMac</string>
+            <key>NSSendTypes</key>
+            <array>
+                <string>NSFilenamesPboardType</string>
+                <string>public.file-url</string>
+            </array>
             <key>NSSendFileTypes</key>
             <array>
                 <string>com.safesyncmac.cloudstub</string>

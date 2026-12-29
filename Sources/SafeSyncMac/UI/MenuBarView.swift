@@ -48,39 +48,49 @@ public struct MenuBarView: View {
                     .foregroundColor(.secondary)
             } else {
                 ForEach(appState.profiles) { profile in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                Text(profile.name)
-                                    .font(.subheadline)
-                                    .lineLimit(1)
-                                if profile.dryRun {
-                                    Text("DRY-RUN")
-                                        .font(.caption2)
-                                        .padding(.horizontal, 4)
-                                        .background(Color.yellow.opacity(0.25))
-                                        .cornerRadius(3)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 4) {
+                                    Text(profile.name)
+                                        .font(.subheadline)
+                                        .lineLimit(1)
+                                    if profile.dryRun {
+                                        Text("DRY-RUN")
+                                            .font(.caption2)
+                                            .padding(.horizontal, 4)
+                                            .background(Color.yellow.opacity(0.25))
+                                            .cornerRadius(3)
+                                    }
                                 }
+                                Text((appState.statuses[profile.id] ?? .paused).italianLabel)
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
                             }
-                            Text((appState.statuses[profile.id] ?? .paused).italianLabel)
+                            Spacer()
+                            Button(profile.enabled ? "Pausa" : "Attiva") {
+                                appState.toggleProfileEnabled(profile, enable: !profile.enabled)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button {
+                                appState.runSyncNow(profileId: profile.id)
+                            } label: {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(!profile.enabled)
+                            .help("Sincronizza ora")
+                        }
+                        if let prog = appState.activeSyncProgress[profile.id] {
+                            ProgressView(value: prog.fraction)
+                                .controlSize(.small)
+                            Text("\(prog.completed)/\(prog.total) — \(prog.currentFile)")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
+                                .lineLimit(1)
                         }
-                        Spacer()
-                        Button(profile.enabled ? "Pausa" : "Attiva") {
-                            appState.toggleProfileEnabled(profile, enable: !profile.enabled)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button {
-                            appState.runSyncNow(profileId: profile.id)
-                        } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(!profile.enabled)
-                        .help("Sincronizza ora")
                     }
                 }
             }

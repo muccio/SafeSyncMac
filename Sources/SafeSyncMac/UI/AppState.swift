@@ -19,9 +19,11 @@ public final class AppState: ObservableObject {
     @Published public var lastBannerMessage: String? = nil
     @Published public var hydrateProgress: Double? = nil
     @Published public var hydratingFileName: String? = nil
+    @Published public var activeSyncProgress: [String: SyncProgressInfo] = [:]
 
     private var activeHydrateTask: Task<Void, Never>? = nil
     private var lastProgressUpdate: Date = .distantPast
+    private var lastSyncProgressUpdate: Date = .distantPast
     private var lastQueueRefresh: Date = .distantPast
     private var pendingQueueRefreshTask: Task<Void, Never>? = nil
 
@@ -54,6 +56,20 @@ public final class AppState: ObservableObject {
         orch.onQueueChange = { [weak self] in
             Task { @MainActor in
                 self?.scheduleThrottledQueueRefresh()
+            }
+        }
+        orch.onSyncProgress = { [weak self] profileId, info in
+            Task { @MainActor in
+                guard let self = self else { return }
+                if let info = info {
+                    let now = Date()
+                    if info.completed == 0 || info.completed >= info.total || now.timeIntervalSince(self.lastSyncProgressUpdate) >= 0.5 {
+                        self.lastSyncProgressUpdate = now
+                        self.activeSyncProgress[profileId] = info
+                    }
+                } else {
+                    self.activeSyncProgress.removeValue(forKey: profileId)
+                }
             }
         }
         orch.onNotification = { [weak self] title, body in

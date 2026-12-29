@@ -1,6 +1,18 @@
 import Foundation
 import CoreServices
 
+public struct SyncProgressInfo: Equatable, Sendable {
+    public let profileId: String
+    public let completed: Int
+    public let total: Int
+    public let currentFile: String
+
+    public var fraction: Double {
+        guard total > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(completed) / Double(total)))
+    }
+}
+
 public struct StartupRecoveryReport: Equatable, Sendable {
     public var purgedTempFiles: Int = 0
     public var quarantinedDuplicateStubs: [String] = []
@@ -18,6 +30,7 @@ public final class SyncOrchestrator {
     public var onNotification: ((String, String) -> Void)?
     public var onStatusChange: ((String, ProfileStatus) -> Void)?
     public var onQueueChange: (() -> Void)?
+    public var onSyncProgress: ((String, SyncProgressInfo?) -> Void)?
 
     private let engineFactory: (SyncProfile) -> SyncEngineProtocol
     private let stateLock = NSLock()
@@ -302,8 +315,19 @@ public final class SyncOrchestrator {
         }
 
         // 6. Upload new/modified files with baseline conflict detection + Heavy Lane APFS clonefile() staging
+        defer { onSyncProgress?(profile.id, nil) }
         let quarantinedSet = Set(stateDB.quarantinedItems(for: profile.id).map { $0.relPath })
-        for (relPath, localURL) in localFiles.sorted(by: { $0.key < $1.key }) {
+        let sortedLocal = localFiles.sorted(by: { $0.key < $1.key })
+        let totalCandidates = max(1, sortedLocal.count + pendingDeletes.count)
+        var processedCount = 0
+        for (relPath, localURL) in sortedLocal {
+            processedCount += 1
+            onSyncProgress?(profile.id, SyncProgressInfo(
+                profileId: profile.id,
+                completed: processedCount - 1,
+                total: totalCandidates,
+                currentFile: (relPath as NSString).lastPathComponent
+            ))
             if quarantinedSet.contains(relPath) { continue }
             if FileSafety.isFileOpenForWriting(at: localURL) { continue }
 
@@ -422,6 +446,13 @@ public final class SyncOrchestrator {
 
         // 7. Execute remote deletions (within maxDelete)
         for relPath in pendingDeletes {
+            processedCount += 1
+            onSyncProgress?(profile.id, SyncProgressInfo(
+                profileId: profile.id,
+                completed: processedCount - 1,
+                total: totalCandidates,
+                currentFile: (relPath as NSString).lastPathComponent
+            ))
             if profile.dryRun {
                 continue
             }

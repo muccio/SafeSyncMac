@@ -79,6 +79,17 @@ public struct SettingsView: View {
                             Text("Remoto: \(profile.remoteName):\(profile.remotePath) • \(profile.mode.italianLabel)")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
+                            if let prog = appState.activeSyncProgress[profile.id] {
+                                HStack(spacing: 6) {
+                                    ProgressView(value: prog.fraction)
+                                        .frame(width: 140)
+                                        .controlSize(.small)
+                                    Text("\(prog.completed)/\(prog.total) • \(prog.currentFile)")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
                         }
                         Spacer()
                         Toggle("Dry-Run", isOn: Binding(
@@ -169,6 +180,26 @@ public struct SettingsView: View {
                     .font(.headline)
                 Spacer()
                 Button("Aggiorna") { appState.refreshFromDisk() }
+            }
+            ForEach(Array(appState.activeSyncProgress.values), id: \.profileId) { prog in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Sincronizzazione in corso: \(prog.completed) / \(prog.total)")
+                            .font(.subheadline)
+                        Spacer()
+                        Text(String(format: "%.0f%%", prog.fraction * 100))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    ProgressView(value: prog.fraction)
+                    Text(prog.currentFile)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(8)
+                .background(Color.accentColor.opacity(0.08))
+                .cornerRadius(6)
             }
             List(appState.queueItems) { item in
                 HStack {

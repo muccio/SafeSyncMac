@@ -21,6 +21,9 @@ public final class SafeSyncAppDelegate: NSObject, NSApplicationDelegate, NSPopov
         self.settingsController = controller
 
         NSApp.servicesProvider = state.finderServices
+        if !state.isTestSandbox {
+            NSUpdateDynamicServices()
+        }
 
         // Lightweight AppKit status item: SwiftUI MenuBarView & SettingsView are allocated LAZILY on click
         // to keep idle RAM well below 40 MB.
